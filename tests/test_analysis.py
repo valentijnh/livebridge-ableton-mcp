@@ -1,16 +1,19 @@
 """Theory and audio analysis: the pure engines and the two MCP tools end to end."""
 
+import asyncio
+import base64
 import math
 import struct
 import sys
 import wave
+import zlib
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mcp_server"))
 
-from livebridge_mcp import audio_analysis, theory  # noqa: E402
+from livebridge_mcp import audio_analysis, spectrogram, theory  # noqa: E402
 
 from test_consistency import _APP, call_tool  # noqa: E402
 
@@ -159,3 +162,114 @@ def test_production_guide_is_served_and_names_real_tools():
     tools = {t.name for t in asyncio.run(_APP.list_tools())}
     mentioned = set(re.findall(r"`(live_[a-z_]+)", text))
     assert mentioned and mentioned <= tools, sorted(mentioned - tools)
+
+
+def write_wav(path, data, rate=44100):
+    import soundfile
+    soundfile.write(str(path), data, rate)
+    return str(path)
+
+
+def spectrogram_call(args):
+    """``(rows of palette indices, the JSON part)`` of a live_audio_spectrogram call."""
+    result = asyncio.run(_APP.call_tool("live_audio_spectrogram", args))
+    content = getattr(result, "content", None) or (result[0] if isinstance(result, tuple)
+                                                   else result)
+    assert [b.type for b in content] == ["image", "text"]
+    png = base64.b64decode(content[0].data)
+    width, height = struct.unpack(">II", png[16:24])
+    at, packed = 8, b""
+    while at < len(png):
+        size = struct.unpack(">I", png[at:at + 4])[0]
+        if png[at + 4:at + 8] == b"IDAT":
+            packed += png[at + 8:at + 8 + size]
+        at += size + 12
+    raw = zlib.decompress(packed)
+    rows = [raw[y * (width + 1) + 1:(y + 1) * (width + 1)] for y in range(height)]
+    return rows, call_tool(_APP, "live_audio_spectrogram", args)
+
+
+def plot_of(np, rows, index=0):
+    top = index * (spectrogram.TOP + spectrogram.HEIGHT + spectrogram.BOTTOM) + spectrogram.TOP
+    image = np.array([list(r) for r in rows])
+    return image[top:top + spectrogram.HEIGHT,
+                 spectrogram.LEFT:spectrogram.LEFT + spectrogram.WIDTH]
+
+
+def test_spectrogram_shows_a_click_a_gap_and_a_wrong_note_where_they_are(tcp_bridge, song, tmp_path):
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("soundfile")
+    pytest.importorskip("pyloudnorm")
+    _APP.bridge.switch(host="127.0.0.1", port=tcp_bridge.port, token="")
+    rate, seconds = 44100, 10.0
+    t = np.arange(int(rate * seconds)) / rate
+    hz = np.where((t >= 5) & (t < 6), 466.16, 440.0)          # a B flat in a held A
+    good = 0.3 * np.sin(2 * np.pi * 440.0 * t)
+    bad = 0.3 * np.sin(2 * np.pi * np.cumsum(hz) / rate)
+    bad[int(2.0 * rate)] = 0.9                                 # one sample
+    bad[int(8.0 * rate):int(8.4 * rate)] = 0.0
+    rows, info = spectrogram_call({"file_path": write_wav(tmp_path / "bad.wav", bad),
+                                   "compare": write_wav(tmp_path / "good.wav", good)})
+    assert [p["name"] for p in info["panels"]] == ["bad.wav", "good.wav"]
+    assert info["panels"][0]["shown"] == [0.0, 10.0]
+    bad_plot, good_plot = plot_of(np, rows, 0), plot_of(np, rows, 1)
+
+    def column(second):
+        return int(second / seconds * spectrogram.WIDTH) + 5   # beside the grid line
+
+    def row(frequency):
+        return spectrogram._row(frequency, spectrogram.HIGH_HZ)
+
+    highs = slice(row(9000), row(6000))
+    click = bad_plot[highs].mean(axis=0)
+    assert abs(int(click.argmax()) - column(2.0)) < 12
+    assert click.max() > good_plot[highs].mean(axis=0).max() + 40
+    assert bad_plot[:, column(8.2)].max() < 60 < bad_plot[:, column(7.5)].max()
+    assert abs(int(bad_plot[:, column(3.5)].argmax()) - row(440.0)) <= 1
+    assert abs(int(bad_plot[:, column(5.5)].argmax()) - row(466.16)) <= 1
+    assert row(440.0) - row(466.16) >= 3
+
+
+def test_spectrogram_keeps_a_click_in_a_long_window():
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("soundfile")
+    pytest.importorskip("pyloudnorm")
+    rate = 22050
+    data = np.zeros((rate * 120, 2), dtype="float32")
+    data[rate * 77] = (0.9, -0.9)                              # opposite phase: silent in mono
+    picture, high, peak = spectrogram.levels(data, rate)
+    assert picture.shape == (spectrogram.HEIGHT, spectrogram.WIDTH) and high == rate / 2
+    assert abs(int(picture.max(axis=0).argmax()) - 770) <= 2 and peak > -80
+
+
+def test_spectrogram_window_and_refusals(tcp_bridge, song, tmp_path, monkeypatch):
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("soundfile")
+    pytest.importorskip("pyloudnorm")
+    _APP.bridge.switch(host="127.0.0.1", port=tcp_bridge.port, token="")
+    wav = write_wav(tmp_path / "silence.wav", np.zeros(44100 * 3))
+
+    def call(**args):
+        return call_tool(_APP, "live_audio_spectrogram", args)
+
+    rows, info = spectrogram_call({"file_path": wav, "start": 1.5, "duration": 1})
+    assert info["panels"][0]["shown"] == [1.5, 2.5] and info["panels"][0]["peak_db"] <= -100
+    assert plot_of(np, rows).max() <= spectrogram._GRID_LIFT * 2       # black, not noise
+    assert call()["type"] == "bad_args"
+    assert call(file_path=wav, track="Bass")["type"] == "bad_args"
+    assert call(file_path=wav, start=-1)["type"] == "bad_args"
+    assert call(file_path=wav, duration=500)["type"] == "bad_args"
+    past_end = call(file_path=wav, start=60)
+    assert past_end["type"] == "invalid_state" and "3 s long" in past_end["error"]
+    assert call(file_path=str(tmp_path / "no.wav"))["type"] == "not_found"
+    assert call(file_path=wav, compare="no such clip")["type"] == "not_found"
+    midi = call(track="Bass", slot=0)
+    assert midi["type"] == "invalid_state" and "live_theory_analyze" in midi["error"]
+    assert call(track="Vocals", slot=0)["type"] == "not_found"  # not on this disk
+
+    def no_deps():
+        raise audio_analysis.MissingDependency("audio analysis needs numpy: "
+                                               + audio_analysis.INSTALL_HINT)
+    monkeypatch.setattr(spectrogram, "_deps", no_deps)
+    refused = call(file_path=wav)
+    assert refused["type"] == "unsupported" and "pip install" in refused["error"]

@@ -1,7 +1,8 @@
 """Analysis tools — Claude's ears and theory check: `live_theory_analyze` reads the notes of one
 or more MIDI clips and reports key, chords (with Roman numerals), out-of-key notes and clashes
 between parts; `live_audio_analyze` measures an audio file or audio clip (LUFS, peaks, spectral
-balance, stereo, tempo, key, energy over time) and can compare it with a reference track.
+balance, stereo, tempo, key, energy over time) and can compare it with a reference track;
+`live_audio_spectrogram` draws it, for what averages hide (clicks, gaps, buzz, one wrong note).
 
 The theory analysis is pure Python. The audio analysis runs on the machine of the LiveBridge MCP
 server and needs the optional `audio` extra (numpy, scipy, soundfile, pyloudnorm); without it
@@ -15,10 +16,15 @@ import re
 from typing import Any
 
 from . import bridge_call, tool_error
-from .. import audio_analysis, theory
+from .. import audio_analysis, spectrogram, theory
 from ..client import BridgeClient
 from .clips import address_args, clip_address
 from .samples import _local_file
+
+try:
+    from mcp.server.mcpserver import Image
+except ImportError:  # mcp 1.x
+    from mcp.server.fastmcp import Image
 
 Ref = int | str
 
@@ -94,6 +100,22 @@ def register(mcp: Any, bridge: BridgeClient) -> None:
                     return track_name, True
         text = f"{label} {track_name}".lower()
         return track_name, any(word in text for word in _DRUM_WORDS)
+
+    def audio_clip(track: Ref | None, slot: Ref | None, clip: str | None) -> dict[str, Any]:
+        """``clips.get`` of an audio clip (``file_path`` is set), or an error dict."""
+        cmd = "clips.get"
+        error = clip_address(track, slot, clip, cmd)
+        if error:
+            return error
+        answer = bridge_call(bridge, cmd, address_args(track, slot, clip))
+        if _is_error(answer) or not isinstance(answer, dict):
+            return answer
+        if not answer.get("file_path"):
+            return tool_error(f"{answer.get('name') or 'that clip'} is not an audio clip "
+                              "(no sample file) — MIDI clips go to live_theory_analyze; "
+                              "bounce the track with live_record_resample to hear it",
+                              type="invalid_state", cmd=cmd)
+        return answer
 
     @mcp.tool()
     def live_theory_analyze(
@@ -280,18 +302,10 @@ def register(mcp: Any, bridge: BridgeClient) -> None:
                               cmd=cmd)
         clip_info = None
         if by_clip:
-            error = clip_address(track, slot, clip, cmd)
-            if error:
-                return error
-            answer = bridge_call(bridge, cmd, address_args(track, slot, clip))
-            if _is_error(answer) or not isinstance(answer, dict):
+            answer = audio_clip(track, slot, clip)
+            if _is_error(answer):
                 return answer
-            file_path = answer.get("file_path")
-            if not file_path:
-                return tool_error(f"{answer.get('name') or 'that clip'} is not an audio clip "
-                                  "(no sample file) — MIDI clips go to live_theory_analyze; "
-                                  "bounce the track with live_record_resample to hear it",
-                                  type="invalid_state", cmd=cmd)
+            file_path = answer["file_path"]
             clip_info = {"path": answer.get("path"), "name": answer.get("name")}
         local = _local_file(file_path or "")
         if local is None:
@@ -328,3 +342,85 @@ def register(mcp: Any, bridge: BridgeClient) -> None:
                                    if k in other}
             result["comparison"] = audio_analysis.compare(result, other)
         return result
+
+    @mcp.tool()
+    def live_audio_spectrogram(
+        file_path: str | None = None,
+        track: Ref | None = None,
+        slot: Ref | None = None,
+        clip: str | None = None,
+        start: float = 0.0,
+        duration: float | None = None,
+        compare: str | None = None,
+    ) -> Any:
+        """Look at audio: a spectrogram picture (time left to right, pitch bottom to top, louder =
+        brighter) of an audio file or audio clip, optionally with a second one below it. Shows
+        what the averages of `live_audio_analyze` hide: clicks, dropouts, buzz, robotic
+        processing, one wrong note, two parts in the same range. Read-only.
+
+        Use it when the user says something sounds off at a certain spot, or after heavy
+        processing (time-stretch, pitch-shift, denoise, edits).
+
+        Args:
+            file_path: an audio file (WAV, AIFF, FLAC, OGG, MP3) on the machine running the
+                LiveBridge MCP server.
+            track, slot / clip: or an audio clip in Live (its sample file, before warping and
+                effects; to see those, bounce with `live_record_resample` first).
+            start, duration: the window in seconds of the FILE, not of the song (default: from 0,
+                at most 120 s). 2-10 s shows notes and edits; zoom in on anything suspicious.
+            compare: a second audio file, clip path or clip name, drawn below over the same
+                window (an untreated take against the processed one).
+
+        Returns:
+            The picture, then `{panels:[{path, name, duration, shown:[from, to] (s), peak_db,
+            clip?}] (top to bottom), scale}`. Labels: Hz left, the C notes right (C3 = note 60),
+            seconds below.
+
+        Gotchas: brightness is relative to each panel's own loudest point, so panels do not
+        compare in level. What to look for: a thin vertical line through all frequencies = click
+        (drum hits and consonants look similar but are wider); a black column = gap; dead
+        straight harmonics = synthetic or over-tuned voice. It finds suspects, it cannot say
+        whether something sounds good: ask the user to listen there. Needs the `audio` extra.
+        """
+        cmd = "clips.get"
+        if start < 0:
+            return tool_error("start must be >= 0 seconds", cmd=cmd)
+        if duration is not None and not 0 < duration <= spectrogram.MAX_SECONDS:
+            return tool_error(f"duration must be > 0 and <= {spectrogram.MAX_SECONDS:g} seconds",
+                              cmd=cmd)
+        by_clip = track is not None or slot is not None or clip is not None
+        if (file_path is None) == (not by_clip):
+            return tool_error("pass either file_path or an audio clip (track + slot / clip)",
+                              cmd=cmd)
+        answers: list[dict[str, Any]] = []
+        if by_clip:
+            answers.append(audio_clip(track, slot, clip))
+        else:
+            answers.append({"file_path": file_path})
+        if compare is not None:
+            answers.append({"file_path": compare} if _local_file(compare)
+                           else audio_clip(None, None, compare))
+        paths = []
+        for answer in answers:
+            if _is_error(answer):
+                return answer
+            local = _local_file(answer["file_path"])
+            if local is None:
+                return tool_error(f"{answer['file_path']} does not exist on this machine (the "
+                                  "one running the LiveBridge MCP server)", type="not_found",
+                                  cmd=cmd)
+            paths.append(local)
+        try:
+            png, panels = spectrogram.render(paths, start=start, duration=duration)
+        except audio_analysis.MissingDependency as exc:
+            return tool_error(str(exc), type="unsupported", cmd=cmd)
+        except Exception as exc:  # unreadable file (soundfile raises its own) or empty window
+            return tool_error(f"could not draw the spectrogram: {exc}", type="invalid_state",
+                              cmd=cmd)
+        for panel, answer in zip(panels, answers):
+            if "path" in answer:
+                panel["clip"] = {"path": answer["path"], "name": answer.get("name")}
+        return [Image(data=png, format="png"),
+                {"panels": panels,
+                 "scale": f"brightness: 0 to -{spectrogram.RANGE_DB:g} dB below the panel's "
+                          "loudest point; frequency: logarithmic"}]

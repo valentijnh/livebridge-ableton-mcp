@@ -128,6 +128,7 @@ clip" for whatever is selected.
 - Send the snare to the reverb return at -12 dB.
 - Is anything clipping? Read the meters while the drop plays.
 - Compare my mix with ~/Music/reference.wav: loudness and spectral balance.
+- Something clicks in the vocal around 0:12. Look at the spectrogram and tell me where.
 - Is my low end mono?
 - Add a delay return with a dotted-eighth delay.
 - Group the drum effects into an Audio Effect Rack.

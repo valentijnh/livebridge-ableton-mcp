@@ -203,7 +203,8 @@ decay, width) so nothing is static.
    reference=<the user's reference track>)`. Read: `lufs` and `true_peak_db` (headroom),
    `crest_db` (< 8 = over-compressed), `bands_db` vs the reference (mud 250-500, harsh 2-5 k,
    missing sub), `stereo.low_end_width` (must be ~0), `correlation` (> 0.3), `energy` (does the
-   arrangement breathe?). Fix the biggest deviation first, re-bounce, re-measure. Tell the user
+   arrangement breathe?). If something sounds wrong but the numbers look fine, look at that spot
+   with `live_audio_spectrogram`. Fix the biggest deviation first, re-bounce, re-measure. Tell the user
    what you measured and that their ears have the final word.
 6. Loudness targets for the final bounce: streaming -14 to -9 LUFS, club -8 to -6 LUFS, true
    peak <= -1 dBTP. While producing: stay quieter, keep headroom.
