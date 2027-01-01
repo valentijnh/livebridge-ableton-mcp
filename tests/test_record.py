@@ -500,6 +500,73 @@ def test_resample_a_track_onto_an_existing_track_and_stop(bridge, song, resample
         uninstall()
 
 
+@pytest.fixture()
+def live_routing():
+    """Live's routing lists, including the one-tick delay on a track that was just created."""
+    from live_stub_ext import routing as routing_ext
+    uninstall = routing_ext.install(Live, deferred=True)
+    try:
+        yield routing_ext
+    finally:
+        uninstall()
+
+
+def test_resample_channel_on_an_existing_track(bridge, song, resampler, live_routing):
+    """The channel list follows the input type: "Post FX" only exists once the source is the
+    input, "1/2" only while it still is "Ext. In"."""
+    bounce = factory_track(song, "Bounce")
+    live_routing.tick()
+    song.tracks[2].arm = True
+    args = {"start": 4, "bars": 1, "source": "Vocals", "track": "Bounce"}
+    kind, message = err(bridge, "record.resample", channel="1/2", **args)
+    assert kind == "not_found" and "Post FX" in message         # lists the source's channels
+    assert song.tracks[2].arm is True and bounce.arm is False
+    assert bounce.input_routing_type.display_name == "Ext. In" and song.punch_in is False
+    assert resampler._RESAMPLER["current"] is None
+    ok(bridge, "record.resample", channel="Post FX", **args)
+    assert bounce.input_routing_type.display_name == "Vocals"
+    assert bounce.input_routing_channel.display_name == "Post FX"
+
+
+def test_resample_channel_on_a_new_track_is_set_on_the_next_tick(bridge, song, resampler,
+                                                                 live_routing):
+    """In the tick that creates a track, Live still lists the "Ext. In" channels for it."""
+    ok(bridge, "record.resample", start=4, bars=1, source="Vocals", channel="Post FX")
+    dest = song.tracks[-1]
+    assert song.record_mode is False
+    live_routing.tick()
+    bridge.update_display()
+    assert dest.input_routing_type.display_name == "Vocals"
+    assert dest.input_routing_channel.display_name == "Post FX"
+    assert song.record_mode is True and ok(bridge, "record.resample_status")["phase"] == "waiting"
+
+
+def test_resample_unknown_channel_on_a_new_track_fails_before_recording(bridge, song, resampler,
+                                                                        live_routing):
+    tracks = len(song.tracks)
+    song.tracks[2].arm = True
+    song.start_time = song.current_song_time = 2.0
+    ok(bridge, "record.resample", start=4, bars=1, source="Vocals", channel="1/2")
+    live_routing.tick()
+    bridge.update_display()
+    status = ok(bridge, "record.resample_status")
+    assert status["phase"] == "failed" and status["finished"] is True
+    assert "'1/2'" in status["error"] and "Post FX" in status["error"]
+    assert status["track"]["deleted"] is True and len(song.tracks) == tracks
+    assert song.record_mode is False and song.is_playing is False and song.punch_in is False
+    assert song.tracks[2].arm is True
+    assert song.start_time == 2.0 and song.current_song_time == 2.0
+    assert resampler._RESAMPLER["current"] is None
+
+
+def test_stub_input_channels_follow_the_type(song):
+    vocals = song.tracks[1]
+    assert [c.display_name for c in vocals.available_input_routing_channels] == ["1/2", "1", "2"]
+    vocals.input_routing_type = vocals.available_input_routing_types[1]         # Resampling
+    assert [c.display_name for c in vocals.available_input_routing_channels] == [""]
+    assert vocals.input_routing_channel.display_name == ""
+
+
 def factory_track(song, name):
     from live_stub import factory
     return factory.add_track(song, name, "audio")
