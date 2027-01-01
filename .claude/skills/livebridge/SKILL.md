@@ -82,7 +82,7 @@ Genre starting points (tempo, feel, key):
 |---|---|---|---|
 | House | 122-126 | four-on-the-floor kick, clap on 2+4, off-beat open hat | minor, i-VI-III-VII |
 | Techno | 128-135 | kick every beat, closed 16th hats, sparse clap | minor/phrygian, one chord + stabs |
-| Hip-hop / boom bap | 85-95 | kick 1 + "and of 2", snare 2+4, swung hats (`swing=0.55`) | minor 7ths, ii-V |
+| Hip-hop / boom bap | 85-95 | kick 1 + "and of 2", snare 2+4, swung hats (`swing=0.3`) | minor 7ths, ii-V |
 | Trap | 140 (half-time feel) | 808 kick, snare on 3, 1/32 hat rolls | minor, dark pads |
 | Drum & bass | 172-176 | two-step kick/snare, fast hats | minor, long pads |
 | Lo-fi | 70-85 | swung, humanized, low velocity | major 7ths/9ths |
@@ -138,6 +138,8 @@ Genre starting points (tempo, feel, key):
     duplicate result); **track automation in the arrangement**: `live_automation_record(parameter=
     "Filter Freq", track=..., points=[[0, "200 Hz"], [32, "4 kHz"]], start=..., end=...)` - it
     plays through the range in real time (poll `action="status"`), then restores the transport.
+    After `end` the lane returns to its earlier value, so record across the whole section that
+    should keep the value. `writes: 1` is normal for a constant.
 11. **Bounce / export** - `live_record_resample(start="1.1.1", bars=8, source="master")` records
     the section onto an audio track in real time (plays through the speakers; tell the user).
     Freeze a track: `live_record_resample(source="Bass", channel="Post FX")`.
@@ -164,6 +166,38 @@ a failure stay; next-tick state such as the playhead reads stale inside the batc
   - *The user's reference track*: structure (`energy`), loudness and balance to aim for.
   It needs the optional audio libraries (`type: "unsupported"` carries the pip command - relay
   it). It measures; the user's ears decide.
+
+## 4c. Mixing a song the user recorded
+
+- **See what they did first.** Users adjust things between turns, and those moves are
+  instructions. Each time, read `live_mixer_get(detail="minimal")`, `live_automation_state()` and
+  `live_arrangement_overview`, and keep what changed. "Overridden" means a fader was moved after a
+  lane was drawn: the lane is off until `live_automation_state(track=..., re_enable=true)` (without
+  a track it re-enables the whole song).
+- **What is in a lane?** Live's API cannot show it. The saved `.als` is gzipped XML with every lane,
+  clip and warp marker. Read it, never write it, and check its modified time: it only shows the
+  last save.
+- **Bounces** play out loud in real time, so warn the user first. Delete each bounce track before
+  the next playback, or its clip doubles the song. Ignore the first second. Name the files
+  `TEMP ...` and tell the user they can be deleted.
+- **Measure by section** as well as the whole song: loudness and width should follow the
+  arrangement.
+- **A level vocal can still be buried.** Bounce the vocal alone, then the mix with the vocal muted,
+  and compare the same words, mainly 700 Hz-5 kHz. If the vocal alone is steady, more compression
+  won't help: ride it against the band, on a `Utility` at the end of its chain, so the user's fader
+  automation stays theirs.
+- **Loudness comes from the parts.** Clip a few dB off the tallest peaks (usually drums) with
+  `Saturator` on Digital Clip, then gentle saturation on the master, then the limiter in True Peak
+  mode.
+- **Doubles:** look for a second good pass in the loop-recorded takes before faking one. To fake
+  one, copy the clip to the other side, about 18 ms late, 9 cents off, warp mode `complex`.
+- **Placing part of a long recording:** `live_clip_set` can refuse a new region when another clip is
+  next to it. Use an empty temporary audio track, set `loop_start`, then `loop_end` in a second
+  call, then `live_arrangement_duplicate_clip` to the real track.
+- **Tidy up:** new MIDI tracks can come armed, so disarm them. Duplicating a track also copies its
+  automation lanes.
+- **Taste calls:** build two or three alternatives on muted, named tracks, match their levels,
+  bounce the same bars with each plus a version with nothing added, and let the user choose.
 
 ## 5. Instruments, effects, plug-ins, samples, parameters
 
