@@ -910,6 +910,26 @@ def test_record_arrangement_automation(bridge, song):
         type(param).begin_gesture, type(param).end_gesture = original_begin, original_end
 
 
+def test_record_starts_from_the_lead_in_not_the_old_start_marker(bridge, song):
+    """Arrangement Record plays from ``song.start_time``, not from ``current_song_time``."""
+    song.start_time = 12.0                           # the start marker is behind the range
+    song.current_song_time = 3.0
+    param = operator(song).parameters[2]
+    run(bridge, "automation.record", track="Bass", parameter="Filter Freq",
+        points=[[4, 100], [8, 1000]], preroll=2)
+    assert song.start_time == 2.0
+    bridge.update_display()                          # arming -> Arrangement Record on
+    assert song.is_playing is True and song.current_song_time == 2.0
+    bridge.update_display()
+    assert param.value == 800.0                      # still in the preroll: nothing written
+    _record_ticks(bridge, song, 2.0, 8.0)
+    for _ in range(3):
+        bridge.update_display()
+    status = run(bridge, "automation.record_status")
+    assert status["phase"] == "done" and status["recorded"] == [4.0, 8.0]
+    assert song.start_time == 12.0 and song.current_song_time == 3.0
+
+
 def test_record_shape_on_the_master_tempo_and_stop(bridge, song):
     tempo = song.master_track.mixer_device.song_tempo
     started = run(bridge, "automation.record", track="master", parameter="tempo",
