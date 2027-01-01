@@ -3015,26 +3015,32 @@ class Track(_DeviceContainer):
                 RoutingType("All Ins", RoutingTypeCategory.external),
                 RoutingType("Computer Keyboard", RoutingTypeCategory.external),
                 RoutingType("No Input", RoutingTypeCategory.none))
-            self._available_input_routing_channels = tuple(
+            channels = tuple(
                 [RoutingChannel("All Channels", RoutingChannelLayout.midi)] +
                 [RoutingChannel("Ch. %d" % i, RoutingChannelLayout.midi)
                  for i in range(1, 17)])
+            self._input_channels = {"All Ins": channels, "Computer Keyboard": channels,
+                                    "No Input": (RoutingChannel("",
+                                                                RoutingChannelLayout.midi),)}
         else:
             self._available_input_routing_types = (
                 RoutingType("Ext. In", RoutingTypeCategory.external),
                 RoutingType("Resampling", RoutingTypeCategory.resampling),
                 RoutingType("No Input", RoutingTypeCategory.none))
-            self._available_input_routing_channels = (
-                RoutingChannel("1/2", RoutingChannelLayout.stereo),
-                RoutingChannel("1", RoutingChannelLayout.mono),
-                RoutingChannel("2", RoutingChannelLayout.mono))
+            self._input_channels = {
+                "Ext. In": (RoutingChannel("1/2", RoutingChannelLayout.stereo),
+                            RoutingChannel("1", RoutingChannelLayout.mono),
+                            RoutingChannel("2", RoutingChannelLayout.mono)),
+                "Resampling": (RoutingChannel("", RoutingChannelLayout.stereo),),
+                "No Input": (RoutingChannel("", RoutingChannelLayout.stereo),)}
         self._available_output_routing_types = (
             RoutingType("Master", RoutingTypeCategory.master),
             RoutingType("Sends Only", RoutingTypeCategory.none))
         self._available_output_routing_channels = (
             RoutingChannel("Track In", RoutingChannelLayout.stereo),)
         self._input_routing_type = self._available_input_routing_types[0]
-        self._input_routing_channel = self._available_input_routing_channels[0]
+        self._input_routing_channel = self._input_channels[
+            self._input_routing_type.display_name][0]
         self._output_routing_type = self._available_output_routing_types[0]
         self._output_routing_channel = self._available_output_routing_channels[0]
 
@@ -3213,8 +3219,9 @@ class Track(_DeviceContainer):
 
     @property
     def available_input_routing_channels(self):
+        """Depends on the current input type, like Live 12.4.5."""
         self._need_input("available_input_routing_channels")
-        return self._available_input_routing_channels
+        return self._input_channels[self._input_routing_type.display_name]
 
     @property
     def available_output_routing_types(self):
@@ -3233,9 +3240,11 @@ class Track(_DeviceContainer):
 
         def fset(self, value):
             getattr(self, need)(name)
-            if value not in getattr(self, "_" + pool):
+            if value not in getattr(self, pool):
                 raise ValueError("%s: pick one of %s" % (name, pool))
             setattr(self, "_" + name, value)
+            if name == "input_routing_type":      # the old channel does not exist there
+                self._input_routing_channel = self.available_input_routing_channels[0]
             self.notify_listeners(name)
         return property(fget, fset)
 

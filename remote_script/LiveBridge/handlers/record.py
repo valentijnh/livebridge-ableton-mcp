@@ -795,6 +795,7 @@ class _Resample(object):
         self.source = source
         self.source_name = "master" if source is None else compat.safe_getattr(source, "name")
         self.created = created
+        self.channel = None
         self.start = start
         self.end = end
         self.lead_in = lead_in
@@ -834,10 +835,11 @@ class _Resample(object):
             for candidate in self.disarmed:
                 candidate.arm = False
             dest.input_routing_type = option
-            if channel is not None:
-                dest.input_routing_channel = match_option(
-                    list(get(dest, "available_input_routing_channels", ()) or ()), channel,
-                    "input routing channel")
+            if self.created:
+                # Live lists a new track's channels for its old input until the next tick.
+                self.channel = channel
+            elif channel is not None:
+                self.set_channel(channel)
             set_monitoring(dest, "off")
             dest.arm = True
             transport.apply_loop(song, self.start, self.end - self.start,
@@ -854,6 +856,11 @@ class _Resample(object):
                 raise
             raise BridgeError("invalid_state", "Live refused to prepare the resampling: %s"
                               % error)
+
+    def set_channel(self, channel):
+        self.dest.input_routing_channel = match_option(
+            list(compat.safe_getattr(self.dest, "available_input_routing_channels", ()) or ()),
+            channel, "input routing channel")
 
     def restore(self):
         song, dest = self.song, self.dest
@@ -947,6 +954,15 @@ class _Resample(object):
     def _advance(self):
         song = self.song
         if self.phase == "arming":
+            if self.channel is not None:
+                try:
+                    self.set_channel(self.channel)
+                except Exception as error:
+                    self.error = str(error)
+                    self.outcome = "failed"
+                    self.restore()
+                    self._conclude([])
+                    return
             song.record_mode = True
             self.phase = "waiting"
             return
@@ -1120,6 +1136,8 @@ def record_resample(ctx, start=None, end=None, bars=None, length=None, source="m
         name: name for the new track.
         channel: input channel of the destination, e.g. "Post FX",
             "Pre FX", "Post Mixer" for a track source (default: Live's).
+            With a new track an unknown channel is reported by the status
+            (``phase: "failed"``), before anything is recorded.
         preroll: beats of playback before ``start`` (0..16; lets reverbs and
             delays from before the section in).
         action: "start" (default) or "stop" (abort the running pass).
@@ -1183,9 +1201,6 @@ def record_resample(ctx, start=None, end=None, bars=None, length=None, source="m
         if src is not None and dest == src:
             raise BridgeError("bad_args", "the destination cannot be the source track")
         option = _input_for(ctx, dest, src)
-        if channel is not None:
-            match_option(list(compat.safe_getattr(dest, "available_input_routing_channels",
-                                                  ()) or ()), channel, "input routing channel")
     created = dest is None
     if created:
         try:
@@ -1198,10 +1213,6 @@ def record_resample(ctx, start=None, end=None, bars=None, length=None, source="m
             dest.name = name if name is not None else "Resample %s-%s" % (
                 transport.beats_to_bbs(song, begin), transport.beats_to_bbs(song, finish))
             option = _input_for(ctx, dest, src)
-            if channel is not None:
-                match_option(list(compat.safe_getattr(dest, "available_input_routing_channels",
-                                                      ()) or ()), channel,
-                             "input routing channel")
         except Exception:
             _delete_track(song, dest)
             raise

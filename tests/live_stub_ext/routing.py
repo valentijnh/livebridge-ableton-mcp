@@ -10,8 +10,12 @@ tracks as inputs). Real Live 12.4.5 (checked read-only on the running Live) offe
 * Outputs of audio tracks / instrument MIDI tracks: "Ext. Out", "Main", <other audio
   tracks>, "Sends Only"; outputs of MIDI tracks without an instrument: <other MIDI tracks>,
   "No Output". Return tracks: "Ext. Out", "Main".
-* Channel lists depend on the chosen type: a track input offers "Pre FX", "Post FX",
-  "Post Mixer"; a track output offers "Track In"; "Main" output has one channel "".
+* Channel lists depend on the chosen type: a track, return or "Main" input offers "Pre FX",
+  "Post FX", "Post Mixer" (the default); "Resampling" and "No Input" have one channel "";
+  a track output offers "Track In"; "Main" output has one channel "" (12.4.17).
+* A track created in the current tick keeps the channel list of its first input type, whatever
+  type is set, until Live's next tick (12.4.17). ``install(Live, deferred=True)`` models that;
+  ``tick()`` is the next tick.
 
 ``install(Live)`` patches ``Live.Track.Track`` (class level) and returns an ``uninstall()``
 callable that restores the original properties — always call it (use the ``routing_ext``
@@ -32,8 +36,18 @@ def _song(track):
     return getattr(track, "_canonical_parent", None)
 
 
-def install(Live):
+_NEW_TRACKS = []
+
+
+def tick():
+    """Live's next tick: the tracks created before it get their real channel lists."""
+    del _NEW_TRACKS[:]
+
+
+def install(Live, deferred=False):
     """Patch ``Live.Track.Track`` routing; returns ``uninstall()``."""
+    Song = Live.Song.Song
+    create_audio_track = Song.__dict__["create_audio_track"]
     Track = Live.Track.Track
     RoutingType = Live.Track.RoutingType
     RoutingChannel = Live.Track.RoutingChannel
@@ -87,8 +101,10 @@ def install(Live):
     def input_channels_for(self, kind):
         if kind is None:
             return ()
+        if any(self is track for track in _NEW_TRACKS):
+            kind = input_types(self)[0]
         name, category = kind.display_name, kind.category
-        if category == int(Category.track):
+        if category in (int(Category.track), int(Category.master)):
             layout = Layout.midi if self._is_midi else Layout.stereo
             return tuple(RoutingChannel(n, layout) for n in ("Pre FX", "Post FX", "Post Mixer"))
         if name in ("All Ins", "Computer Keyboard"):
@@ -97,9 +113,7 @@ def install(Live):
         if name == "Ext. In":
             return (RoutingChannel("1/2", Layout.stereo), RoutingChannel("1", Layout.mono),
                     RoutingChannel("2", Layout.mono))
-        if name in ("Resampling", "Main"):
-            return (RoutingChannel("Post FX", Layout.stereo),)
-        return ()
+        return (RoutingChannel("", Layout.stereo),)
 
     def output_channels_for(self, kind):
         if kind is None:
@@ -139,6 +153,8 @@ def install(Live):
             chosen = self.__dict__.get("_ext_%s" % which)
             if chosen is None or chosen not in channels:
                 chosen = channels[0] if channels else None
+                if chosen is not None and chosen.display_name == "Pre FX":
+                    chosen = channels[2]                # Live's default tap: "Post Mixer"
             return chosen
 
         def fset(self, value):
@@ -169,9 +185,19 @@ def install(Live):
     Track.output_routing_type = make("output_type")
     Track.output_routing_channel = make("output_channel")
 
+    def create_new(self, Index=None):
+        track = create_audio_track(self, Index)
+        _NEW_TRACKS.append(track)
+        return track
+
+    if deferred:
+        Song.create_audio_track = create_new
+
     def uninstall():
         for name, value in originals.items():
             setattr(Track, name, value)
+        Song.create_audio_track = create_audio_track
+        tick()
 
     return uninstall
 
