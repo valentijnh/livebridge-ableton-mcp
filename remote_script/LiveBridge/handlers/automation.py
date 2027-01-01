@@ -1645,7 +1645,7 @@ class _Recording(object):
         song = self.song
         get = compat.safe_getattr
         for prop in ("loop", "punch_in", "punch_out", "session_automation_record",
-                     "current_song_time"):
+                     "start_time", "current_song_time"):
             self.saved[prop] = get(song, prop)
         for candidate in list(get(song, "tracks", ()) or ()):
             if get(candidate, "can_be_armed", False) and get(candidate, "arm", False):
@@ -1657,6 +1657,7 @@ class _Recording(object):
                                 ("session_automation_record", True)):
                 if compat.has(song, prop):
                     setattr(song, prop, value)
+            song.start_time = float(self.begin)
             song.current_song_time = float(self.begin)
         except Exception as error:
             self.restore()
@@ -1679,12 +1680,13 @@ class _Recording(object):
                     candidate.arm = True
             except Exception as error:
                 problems.append("arm %s: %s" % (_name(candidate), error))
-        position = self.saved.get("current_song_time")
-        if position is not None:
-            try:
-                song.current_song_time = float(position)
-            except Exception as error:
-                problems.append("current_song_time: %s" % error)
+        for prop in ("start_time", "current_song_time"):
+            value = self.saved.get(prop)
+            if value is not None:
+                try:
+                    setattr(song, prop, float(value))
+                except Exception as error:
+                    problems.append("%s: %s" % (prop, error))
         if problems:
             self.error = (self.error + "; " if self.error else "") + \
                 "could not restore " + ", ".join(problems)
@@ -1943,7 +1945,7 @@ def automation_record(ctx, parameter=None, track=None, device=None, points=None,
     (~100 ms), moves the parameter to the value the curve has at the current
     song time (``begin_gesture`` ... ``end_gesture``, so Live records one
     touch).  At ``end`` it stops, and restores the loop, punch in/out,
-    Automation Arm, armed tracks and the playhead.  The command returns at
+    Automation Arm, armed tracks, the start marker and the playhead.  The command returns at
     once; poll ``automation.record_status`` (the song plays in real time).
 
     Args:
