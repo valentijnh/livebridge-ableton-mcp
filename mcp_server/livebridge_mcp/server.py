@@ -223,9 +223,12 @@ def compact_result(result: Any) -> Any:
     Returns:
         ``json.dumps(result, separators=(",", ":"), ensure_ascii=False, default=str)`` for data;
         the value unchanged for ``str``, ``None`` and non-JSON objects (content blocks, images).
+        A list that holds an image stays a list (one content block each).
     """
     if result is None or isinstance(result, str):
         return result
+    if isinstance(result, list) and any(hasattr(r, "to_image_content") for r in result):
+        return [compact_result(r) for r in result]
     if isinstance(result, (dict, list, tuple, int, float, bool)):
         try:
             return json.dumps(result, separators=(",", ":"), ensure_ascii=False, default=str)

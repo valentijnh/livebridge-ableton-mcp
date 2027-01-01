@@ -3,6 +3,11 @@
 LiveBridge's version is the Remote Script's (`VERSION` in `remote_script/LiveBridge/LiveBridge.py`);
 the MCP server package and the installer have their own version numbers. `live_status` shows both.
 
+## Unreleased
+
+- **`live_audio_spectrogram`:** a picture of an audio file or clip (optionally two, one below the
+  other), so Claude can look for clicks, gaps, buzz and wrong notes that averages hide.
+
 ## 1.0.0 — 2026-09-23
 
 The first public release: Claude controls Ableton Live 12 through MCP.

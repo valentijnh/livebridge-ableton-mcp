@@ -7,7 +7,7 @@
 | **Shows** | what Claude does when no dedicated tool exists: explore the Live Object Model, read and write any property, run many commands as one undo step, run Python inside Live |
 | **Needs** | any Live 12 edition · `live_eval_python` needs `allow_eval` (on by default, always behind the token) |
 
-LiveBridge has 168 dedicated tools, but Live's API is bigger than that. These tools reach the rest.
+LiveBridge has 169 dedicated tools, but Live's API is bigger than that. These tools reach the rest.
 
 ## Explore: what does an object offer?
 

@@ -5,10 +5,11 @@ description: Control Ableton Live 12 through the LiveBridge MCP tools (live_*). 
 
 # Working in Ableton Live with LiveBridge
 
-LiveBridge gives you ~168 `live_*` tools that drive a running Ableton Live 12 through its Live
+LiveBridge gives you ~169 `live_*` tools that drive a running Ableton Live 12 through its Live
 Object Model. Every mutating call is **one undo step** in Live. You cannot hear the result
 directly - you work from notes, parameters, names, level meters (`live_mixer_meters`), the two
-analysis tools (`live_theory_analyze` for MIDI, `live_audio_analyze` for audio - section 4b) and
+analysis tools (`live_theory_analyze` for MIDI, `live_audio_analyze` for audio - section 4b), a
+picture of the sound (`live_audio_spectrogram`) and
 the user's feedback, so describe what you did in musical terms and invite them to listen.
 
 **Making music, not just clips**: before arranging, building transitions/build-ups, choosing
@@ -164,6 +165,12 @@ a failure stay; next-tick state such as the playhead reads stale inside the batc
   - *The user's reference track*: structure (`energy`), loudness and balance to aim for.
   It needs the optional audio libraries (`type: "unsupported"` carries the pip command - relay
   it). It measures; the user's ears decide.
+- **`live_audio_spectrogram`** (a picture of an audio file or clip, 1-120 s): for what averages
+  hide - clicks, gaps, buzz, robotic processing, one wrong note. Use it when the user says
+  something sounds off ("around bar 12" -> convert to seconds in the file) and after heavy
+  processing, with `compare=` the untreated take. Look at 2-10 s, then zoom in on a suspect. To
+  see a track with its effects, bounce it first. It finds suspects: say what you see and where,
+  ask the user to listen there, and never report from it that something sounds good.
 
 ## 5. Instruments, effects, plug-ins, samples, parameters
 
